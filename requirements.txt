@@ -1,0 +1,8 @@
+groq>=0.9.0                  # Using Groq Whisper Large V3 
+fastapi>=0.111.0
+uvicorn[standard]>=0.29.0
+python-multipart>=0.0.9      # required for FastAPI file uploads
+python-dotenv>=1.0.0         
+pydantic>=2.7.0              # bundled with FastAPI
+
+# pyaudio>=0.2.14    #for using mic
