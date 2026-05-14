@@ -2,69 +2,22 @@ from __future__ import annotations
 
 import os
 import sys
-import struct
 import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from dotenv import load_dotenv
-from groq import Groq
-
-load_dotenv()
-
-
-SUPPORTED_EXTENSIONS = {".wav", ".mp3", ".mp4", ".m4a", ".ogg", ".flac", ".webm", ".mpeg"}
-
-MIC_SAMPLE_RATE  = 16_000   # Hz  — Whisper's native sample rate
-MIC_CHANNELS     = 1        # mono
-MIC_CHUNK_SECS   = 2        # seconds of audio per Groq request
-MIC_FORMAT_BYTES = 2        # int16 = 2 bytes per sample
+from app.core.config import (
+    SUPPORTED_EXTENSIONS,
+    MIC_SAMPLE_RATE,
+    MIC_CHANNELS,
+    MIC_CHUNK_SECS,
+    MIC_FORMAT_BYTES,
+)
+from app.utils.audio_utils import _get_client, _whisper, _pcm_to_wav
 
 
-#Helper functions for both file and mic transcription paths
-def _get_client() -> Groq:
-    api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
-        raise EnvironmentError(
-            "GROQ_API_KEY not set.\n"
-            "1. Sign up free at https://console.groq.com\n"
-            "2. Create an API key under 'API Keys'\n"
-            "3. Add  GROQ_API_KEY=gsk_...  to your .env file"
-        )
-    return Groq(api_key=api_key)
-
-
-def _whisper(client: Groq, audio_bytes: bytes, filename: str = "audio.wav", language: Optional[str] = None) -> str:
-    #Send audio bytes to Groq Whisper Large V3, return transcript string.
-    kwargs: dict = dict(
-        file=(filename, audio_bytes),
-        model="whisper-large-v3",
-        response_format="text",
-        temperature=0.0,   # deterministic — critical for medical terminology
-    )
-    if language:
-        kwargs["language"] = language
-    return str(client.audio.transcriptions.create(**kwargs)).strip()
-
-
-def _pcm_to_wav(pcm_bytes: bytes) -> bytes:
-    #Wrap raw PCM int16 bytes in a WAV header so Groq can parse it
-    data_size   = len(pcm_bytes)
-    byte_rate   = MIC_SAMPLE_RATE * MIC_CHANNELS * MIC_FORMAT_BYTES
-    block_align = MIC_CHANNELS * MIC_FORMAT_BYTES
-    header = struct.pack(
-        "<4sI4s4sIHHIIHH4sI",
-        b"RIFF", 36 + data_size, b"WAVE",
-        b"fmt ", 16, 1, MIC_CHANNELS, MIC_SAMPLE_RATE,
-        byte_rate, block_align, MIC_FORMAT_BYTES * 8,
-        b"data", data_size,
-    )
-    return header + pcm_bytes
-
-
-#sends the audio file to Groq Whisper
 def transcribe_file(audio_path: str | Path, language: Optional[str] = None) -> str:
     audio_path = Path(audio_path)
     if not audio_path.exists():
@@ -80,13 +33,12 @@ def transcribe_file(audio_path: str | Path, language: Optional[str] = None) -> s
 
 
 def transcribe_audio(audio_path: str) -> str:
-    """Compatibility wrapper used by app.py."""
+    """Compatibility wrapper."""
     return transcribe_file(audio_path)
 
 
 def transcribe_file_bytes(audio_bytes: bytes, filename: str = "audio.wav", language: Optional[str] = None) -> str:
     #Transcribe raw audio bytes (e.g. from a FastAPI UploadFile).
-    
     suffix = Path(filename).suffix or ".wav"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(audio_bytes)
@@ -97,7 +49,6 @@ def transcribe_file_bytes(audio_bytes: bytes, filename: str = "audio.wav", langu
         os.unlink(tmp_path)
 
 
-# 2. MIC STREAMING  →  2-second batches sent to Groq in parallel
 def transcribe_stream(
     duration_seconds: Optional[float] = None,
     chunk_seconds: float = MIC_CHUNK_SECS,
@@ -239,37 +190,3 @@ def transcribe_stream(
     print(f"\n[STT] ✅ Complete transcript ({len(full_transcript)} chars):")
     print(full_transcript)
     return full_transcript
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# CLI smoke-test:  python speech_to_text.py file audio.wav
-#                  python speech_to_text.py mic --duration 15
-# ─────────────────────────────────────────────────────────────────────────────
-
-if __name__ == "__main__":
-    import argparse
-
-    ap  = argparse.ArgumentParser(description="MediCate STT — Groq Whisper Large V3")
-    sub = ap.add_subparsers(dest="cmd")
-
-    pf = sub.add_parser("file", help="Transcribe an audio file")
-    pf.add_argument("path", help="Path to audio file")
-    pf.add_argument("--lang", default=None, help="ISO-639-1 code, e.g. en")
-
-    pm = sub.add_parser("mic", help="Record mic in 2s chunks → Groq")
-    pm.add_argument("--duration", type=float, default=None, help="Max seconds to record")
-    pm.add_argument("--chunk",    type=float, default=2.0,  help="Chunk size in seconds")
-    pm.add_argument("--lang",     default=None)
-
-    args = ap.parse_args()
-
-    if args.cmd == "file":
-        print(transcribe_file(args.path, language=args.lang))
-    elif args.cmd == "mic":
-        print(transcribe_stream(
-            duration_seconds=args.duration,
-            chunk_seconds=args.chunk,
-            language=args.lang,
-        ))
-    else:
-        ap.print_help()

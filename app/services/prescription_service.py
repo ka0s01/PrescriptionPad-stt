@@ -1,18 +1,16 @@
 """
 Takes a raw STT transcript and returns a structured prescription JSON dict.
 
-Changed from locally run mistral to API based Groq LLM (llama-3.3-70b-versatile) 
+Changed from locally run mistral to API based Groq LLM (llama-3.3-70b-versatile)
 """
 
 import json
 import os
 
-from dotenv import load_dotenv
 from groq import Groq
 
-load_dotenv()
+from app.core.config import GROQ_LLM_MODEL
 
-MODEL = "llama-3.3-70b-versatile"
 
 SYSTEM_PROMPT = """
 You are a medical prescription parser. You will receive raw transcribed speech from a doctor giving a prescription or recording patient vitals and clinical notes.
@@ -96,7 +94,7 @@ def parse_prescription(transcript: str) -> dict:
     client = Groq(api_key=api_key)
 
     response = client.chat.completions.create(
-        model=MODEL,
+        model=GROQ_LLM_MODEL,
         temperature=0.0,        # deterministic — critical for medical data
         max_tokens=1024,
         messages=[
@@ -160,29 +158,3 @@ def parse_prescription(transcript: str) -> dict:
 
     parsed["vitals"] = vitals
     return parsed
-
-
-if __name__ == "__main__":
-    s1 = """
-    Patient John Doe, 45 year old male. Blood pressure 130 over 85.
-    Temperature 38.5 degrees Celsius. Pulse 92 per minute. SpO2 97%.
-    Height 5 feet 10 inches, weight 176 pounds. Respiratory rate 18 per minute.
-    Diagnosis: Hypertension with mild fever.
-    Prescribing Amlodipine 5mg once daily for 30 days, take with water.
-    Also Paracetamol 500mg every 6 hours for 3 days.
-    Ordered CBC and lipid profile. Follow up in 2 weeks.
-    """
-
-    s2 = """
-    This is Dr. Priya Sharma, cardiology. Patient Meena, 62 years, female.
-    BP systolic 145, diastolic 90 mmHg. Temp 99.1 F. Heart rate 78.
-    Weight 68 kilograms, height 158 centimetres.
-    She presents with chest tightness and shortness of breath.
-    Starting her on Metoprolol 25mg twice a day, Aspirin 75mg once daily.
-    ECG and echo ordered. Review in one month.
-    """
-
-    for transcript in [s1, s2]:
-        result = parse_prescription(transcript)
-        print(json.dumps(result, indent=2))
-        print("\n" + "─" * 60 + "\n")
